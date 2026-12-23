@@ -1,9 +1,11 @@
 """Gebruik:
   python main.py kanalen          toont of Buffer goed gekoppeld is
-  python main.py maak [--nu]      neemt de volgende post, vult de prijs in en tekent de afbeelding
+  python main.py beelden          tekent de afbeeldingen die nog ontbreken
+  python main.py maak [--nu]      neemt de volgende post en vult de prijs in
   python main.py plaats           zet de klaargezette post in Buffer
   python main.py resterend        toont hoeveel posts nog niet gebruikt zijn
 """
+import base64
 import json
 import os
 import sys
@@ -37,11 +39,42 @@ def resterend(posts, log):
     return sum(p["id"] not in gebruikt for p in posts)
 
 
+def beelden():
+    """Tekent de afbeeldingen die nog ontbreken, en een overzicht van alle posts."""
+    from html import escape
+    from playwright.sync_api import sync_playwright
+    from kaart import JAGA, maak_kaart
+    posts, map_ = lees(HIER / "posts.json", []), MAP / "kaarten"
+    map_.mkdir(exist_ok=True)
+    nieuw, fouten = 0, []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_PAD") or None)
+        for p in posts:
+            if (map_ / f"{p['id']}.jpg").exists():
+                continue
+            try:
+                maak_kaart(browser, map_ / f"{p['id']}.jpg", p, os.environ.get("FOTO_BASIS", JAGA))
+                nieuw += 1
+            except Exception as e:
+                fouten.append(p["id"])
+                print(f"{p['id']}: {e}")
+        if nieuw:
+            blok = "".join(f'<div><img src="data:image/jpeg;base64,{base64.b64encode((map_ / (p["id"] + ".jpg")).read_bytes()).decode()}">'
+                           f'<b>{escape(p["id"][:2])}</b></div>' for p in posts if (map_ / f"{p['id']}.jpg").exists())
+            page = browser.new_page(viewport={"width": 1800, "height": 1000})
+            page.set_content('<style>body{margin:12px;display:grid;grid-template-columns:repeat(6,1fr);gap:12px;background:#777}'
+                             'img{width:100%;display:block}b{font:600 18px sans-serif;color:#fff}</style>' + blok)
+            page.screenshot(path=str(map_ / "overzicht.jpg"), full_page=True, type="jpeg", quality=82)
+        browser.close()
+    print(f"{nieuw} nieuwe afbeeldingen, {len(fouten)} mislukt")
+    if len(fouten) == len(posts):
+        raise RuntimeError("geen enkele afbeelding gelukt")
+
+
 def maak(cfg, nu=False):
     from playwright.sync_api import sync_playwright
     from bouw import bouw
-    from kaart import maak_kaart
-    from shop import beeld_als_data, lees_catalogus, lees_product, link_werkt
+    from shop import lees_catalogus, lees_product, link_werkt
 
     vandaag = datetime.now(ZoneInfo(cfg["tijdzone"]))
     datum = vandaag.strftime("%Y-%m-%d")
@@ -50,6 +83,7 @@ def maak(cfg, nu=False):
         print("Vandaag is er al een post gemaakt.")
         WACHT.unlink(missing_ok=True)
         return
+    beelden()
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_PAD") or None)
         page = browser.new_page(locale="nl-BE")
@@ -57,6 +91,8 @@ def maak(cfg, nu=False):
         for post in op_volgorde(lees(HIER / "posts.json", []), log):
             link = f"{cfg['site']}/{post.get('link', post['pagina'])}"
             try:
+                if not (MAP / "kaarten" / f"{post['id']}.jpg").exists():
+                    raise RuntimeError("afbeelding ontbreekt")
                 product = lees_product(page, cfg["site"], post["pagina"], catalogus)
                 if not link_werkt(page, link):
                     raise RuntimeError(f"link werkt niet: {link}")
@@ -70,12 +106,8 @@ def maak(cfg, nu=False):
             raise RuntimeError("geen enkele post is bruikbaar")
         if post.get("prijs") and not product["prijs_ok"]:
             print(f"Zonder prijs: catalogus {product['prijs']}, productpagina {product['paginaprijs']}")
-        naam = f"{vandaag:%Y%m%d-%H%M%S}-{post['id']}.jpg"
-        (MAP / "kaarten").mkdir(exist_ok=True)
-        maak_kaart(browser, MAP / "kaarten" / naam, post["kop"], product["naam"], product["functie"],
-                   beeld_als_data(page, product["beeld"]))
         browser.close()
-    bewaar(WACHT, {"datum": datum, "post": post["id"], "kaart": naam, "geplaatst": {}, "teksten": teksten})
+    bewaar(WACHT, {"datum": datum, "post": post["id"], "kaart": f"{post['id']}.jpg", "geplaatst": {}, "teksten": teksten})
     print(json.dumps(teksten, ensure_ascii=False, indent=2))
 
 
@@ -115,7 +147,7 @@ def plaats(cfg):
             fouten.append(f"{k}: {e}")
         bewaar(WACHT, w)
     if w["geplaatst"]:
-        log = [r for r in lees(LOG, []) if r["kaart"] != w["kaart"]]
+        log = [r for r in lees(LOG, []) if (r["post"], r["datum"]) != (w["post"], w["datum"])]
         bewaar(LOG, log + [{**w, "modus": cfg["modus"]}])
     if fouten:
         raise RuntimeError("; ".join(fouten))
@@ -128,6 +160,9 @@ def main():
     if opdracht == "kanalen":
         import buffer_api
         print("Gekoppeld:", ", ".join(buffer_api.kanalen(cfg["kanalen"])))
+        return
+    if opdracht == "beelden":
+        beelden()
         return
     if opdracht == "resterend":
         print(resterend(lees(HIER / "posts.json", []), lees(LOG, [])))

@@ -1,6 +1,8 @@
 {
   "modus": "concept",
-  "kanalen": ["facebook"],
+  "kanalen": [
+    "facebook"
+  ],
   "publicatie_uur": "12:15",
   "tijdzone": "Europe/Brussels",
   "site": "https://www.kotallo.be"

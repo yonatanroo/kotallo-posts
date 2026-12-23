@@ -38,7 +38,7 @@ class Server(BaseHTTPRequestHandler):
             self.stuur("<body>" + "".join(
                 f'<a href="{p}"><div>{functie(p).capitalize()}</div><img src="/img/x.webp"><h3>{p[5:-5].replace("-", " ").title()}</h3>'
                 f'<p>vanaf <b>€&nbsp;1.234</b></p><p>9 uitv.</p></a>' for p in paginas if p not in WEG))
-        elif pad.endswith(".webp"):
+        elif pad.startswith("foto/") or pad.endswith(".webp"):
             self.stuur(WEBP, "image/webp")
         elif pad.startswith("kaarten/"):
             f = TMP / pad
@@ -67,13 +67,14 @@ class Server(BaseHTTPRequestHandler):
 server = HTTPServer(("127.0.0.1", 0), Server)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 SITE = f"http://127.0.0.1:{server.server_port}"
-os.environ.update(BUFFER_ADRES=SITE, BEELD_BASIS=SITE + "/kaarten")
+os.environ.update(BUFFER_ADRES=SITE, BEELD_BASIS=SITE + "/kaarten", FOTO_BASIS=SITE + "/foto/")
 
 import main  # noqa: E402
+main.beelden()
 from controle import controleer  # noqa: E402
 from bouw import bouw  # noqa: E402
 
-CFG = {**json.loads((ROOT / "config.json").read_text("utf-8")), "site": SITE}
+CFG = {**json.loads((ROOT / "config.json").read_text("utf-8")), "site": SITE, "kanalen": ["instagram", "facebook", "linkedin"]}
 LINK = "https://www.kotallo.be/x.html"
 VUL = " Dit is een gewone zin zonder cijfers om de lengte te halen."
 
@@ -104,6 +105,15 @@ class Controles(unittest.TestCase):
                 teksten, fouten = bouw(p, prod, LINK, CFG["kanalen"])
                 self.assertEqual(fouten, [], p["id"])
                 self.assertEqual("1.234" in teksten["facebook"], bool(ok and p.get("prijs")))
+
+
+class Beelden(unittest.TestCase):
+    def test_elke_post_heeft_een_afbeelding(self):
+        from PIL import Image
+        for p in POSTS:
+            with Image.open(TMP / "kaarten" / f"{p['id']}.jpg") as im:
+                self.assertEqual(im.size, (1080, 1350))
+        self.assertTrue((TMP / "kaarten" / "overzicht.jpg").exists())
 
 
 class Keten(unittest.TestCase):

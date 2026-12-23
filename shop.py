@@ -1,5 +1,4 @@
 """Leest producten en prijzen van kotallo.be, precies zoals een bezoeker ze ziet."""
-import base64
 import re
 
 
@@ -38,16 +37,6 @@ def lees_product(page, site, pagina, catalogus):
     titel = re.search(r"<title>Jaga ([^–|<]+)", html)
     p["naam"] = p["naam"].strip() or (titel.group(1).strip() if titel else pagina)
     return p
-
-
-def beeld_als_data(page, url):
-    if not url:
-        return None
-    r = page.request.get(url)
-    if not r.ok:
-        return None
-    soort = r.headers.get("content-type", "image/webp").split(";")[0]
-    return f"data:{soort};base64,{base64.b64encode(r.body()).decode()}"
 
 
 def link_werkt(page, url):
